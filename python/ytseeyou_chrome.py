@@ -12,12 +12,15 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ytseeyou_core import UserError, video_id, start_seconds
 
+# What a screen does when its video ends.
+STOP, REPEAT, NEXT = "stop", "repeat", "next"
+
 # The page places its own window: a grid that fills the screen, overlapping evenly once the cells
 # get smaller than a window can be. In an ordinary tab Chrome ignores the resize and move calls.
 PAGE = """<!doctype html>
 <html lang="th"><meta charset="utf-8"><title>YTSeeYou %(number)d</title>
 <style>html, body, iframe { margin: 0; width: 100%%; height: 100%%; border: 0; display: block; background: #000 }</style>
-<iframe src="https://www.youtube.com/embed/%(video)s?mute=1&amp;start=%(start)d" allowfullscreen
+<iframe src="https://www.youtube.com/embed/%(video)s?autoplay=1&amp;mute=1&amp;start=%(start)d%(loop)s" allowfullscreen
   allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; web-share"
   referrerpolicy="strict-origin-when-cross-origin"></iframe>
 <script>
@@ -42,11 +45,22 @@ def render_page(query):
     start, number, count = map(int, numbers)
     if not 1 <= number <= count:
         return None
-    return PAGE % {"video": video, "start": start, "number": number, "count": count}
+    playlist = [video_id("https://youtu.be/" + v) for v in fields["loop"].split(",")] if "loop" in fields else []
+    if not all(playlist):
+        return None
+    # The player only loops a playlist, and starts with its first video rather than the one in the address.
+    loop = "&amp;loop=1&amp;playlist=" + ",".join(playlist) if playlist else ""
+    return PAGE % {"video": video, "start": start, "loop": loop, "number": number, "count": count}
 
 
-def page_query(url, number, count):
-    return urlencode({"v": video_id(url), "start": start_seconds(url), "number": number, "count": count})
+def page_query(urls, index, at_end=STOP):
+    """Describe the page for urls[index]. With NEXT it goes on through the other links and around again."""
+    fields = {"v": video_id(urls[index]), "start": start_seconds(urls[index]),
+              "number": index + 1, "count": len(urls)}
+    if at_end != STOP:
+        playlist = urls[index:] + urls[:index] if at_end == NEXT else [urls[index]]
+        fields["loop"] = ",".join(map(video_id, playlist))
+    return urlencode(fields)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -79,8 +93,8 @@ class ChromePlayer:
         self._extra_args = list(extra_args)
         self._server = None
 
-    def open_muted(self, urls, separate_windows):
-        """Open each video once, muted and paused, in its own window or in tabs of one new window."""
+    def open_muted(self, urls, separate_windows, at_end=STOP):
+        """Open each video once, muted and playing, in its own window or in tabs of one new window."""
         for url in urls:
             if not video_id(url):
                 raise UserError("ลิงก์นี้ไม่ใช่ลิงก์ของวิดีโอ จึงเปิดใน Chrome ไม่ได้:\n" + url)
@@ -92,7 +106,7 @@ class ChromePlayer:
             threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
         base = f"http://127.0.0.1:{self._server.server_port}/?"
-        pages = [base + page_query(url, i, len(urls)) for i, url in enumerate(urls, 1)]
+        pages = [base + page_query(urls, i, at_end) for i in range(len(urls))]
         commands = [["--app=" + page] for page in pages] if separate_windows else [["--new-window", *pages]]
         try:
             for command in commands:

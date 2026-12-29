@@ -28,8 +28,8 @@ class App:
         scale = root.winfo_fpixels("1i") / 96
         px = lambda n: round(n * scale)
         root.title("YTSeeYou - เปิด YouTube หลายจอ")
-        root.geometry(f"{px(560)}x{px(430)}")
-        root.minsize(px(480), px(390))
+        root.geometry(f"{px(600)}x{px(460)}")
+        root.minsize(px(560), px(420))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         ttk.Style().configure(".", font=("Segoe UI", 10))
 
@@ -56,19 +56,24 @@ class App:
 
         self.use_tor = tk.BooleanVar(value=False)
         self.separate = tk.BooleanVar(value=True)
+        self.at_end = tk.StringVar(value=chrome.STOP)
         options = ttk.Frame(main)
         options.grid(row=2, sticky="w")
         self.choices = []
         for r, (title, variable, choices) in enumerate((
             ("เบราว์เซอร์", self.use_tor, (("Chrome", False), ("Tor Browser", True))),
             ("เปิดแบบ", self.separate, (("แยกหน้าต่าง เรียงเต็มจอ", True), ("แท็บในหน้าต่างเดียว", False))),
+            ("เมื่อวิดีโอจบ", self.at_end, (("หยุด", chrome.STOP), ("วนซ้ำวิดีโอเดิม", chrome.REPEAT),
+                                         ("เล่นลิงก์ถัดไป", chrome.NEXT))),
         )):
             ttk.Label(options, text=title).grid(row=r, column=0, sticky="w", pady=px(3))
             for c, (text, value) in enumerate(choices, 1):
                 button = ttk.Radiobutton(options, text=text, variable=variable, value=value,
-                                         command=self.show_tor_row)
+                                         command=self.show_browser_rows)
                 button.grid(row=r, column=c, sticky="w", padx=(px(12), 0))
                 self.choices.append(button)
+
+        self.chrome_only = options.grid_slaves(row=2)
 
         self.tor_row = ttk.Frame(main)
         self.tor_row.grid(row=3, sticky="ew", pady=(px(8), 0))
@@ -79,7 +84,7 @@ class App:
             row=0, column=1, sticky="ew", padx=px(8))
         self.browse = ttk.Button(self.tor_row, text="เลือก...", command=self.on_browse)
         self.browse.grid(row=0, column=2)
-        self.show_tor_row()
+        self.show_browser_rows()
 
         row = ttk.Frame(main)
         row.grid(row=4, sticky="w", pady=(px(14), px(8)))
@@ -92,11 +97,11 @@ class App:
         ttk.Label(main, textvariable=self.status, wraplength=px(520)).grid(row=5, sticky="w")
         self.links.focus_set()
 
-    def show_tor_row(self):
-        if self.use_tor.get():
-            self.tor_row.grid()
-        else:
-            self.tor_row.grid_remove()
+    def show_browser_rows(self):
+        tor = self.use_tor.get()
+        for widgets, visible in (((self.tor_row,), tor), (self.chrome_only, not tor)):
+            for widget in widgets:
+                widget.grid() if visible else widget.grid_remove()
 
     def on_control_key(self, event):
         """Tk ties Ctrl+V and friends to Latin letters, so they do nothing with a Thai keyboard layout."""
@@ -135,8 +140,10 @@ class App:
             if len(urls) > MAX_SCREENS:
                 raise core.UserError(f"เปิดได้ครั้งละไม่เกิน {MAX_SCREENS} วิดีโอ")
             if not self.use_tor.get():
-                self.player.open_muted(urls, separate)
-                self.status.set(f"เปิดแล้ว {len(urls)} วิดีโอใน Chrome (ปิดเสียงไว้) - กดเล่นในแต่ละจอ\n"
+                self.player.open_muted(urls, separate, self.at_end.get())
+                # Chrome pauses muted videos that started by themselves while their tab is not showing.
+                playing = "เล่นทันที" if separate else "เล่นเฉพาะแท็บที่เปิดดูอยู่"
+                self.status.set(f"เปิดแล้ว {len(urls)} วิดีโอใน Chrome (ปิดเสียงไว้) - {playing}\n"
                                 "กดปุ่มลำโพงในวิดีโอเพื่อเปิดเสียง")
                 return
             if not core.is_tor_browser(exe):

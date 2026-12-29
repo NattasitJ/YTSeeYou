@@ -27,23 +27,35 @@ class ChromePlayerTests(unittest.TestCase):
         (tabs,) = self.open(URLS, False)
         self.assertEqual((tabs[1], len(tabs)), ("--new-window", 4))
 
-    def test_served_page_is_muted_and_does_not_autoplay(self):
+    def test_served_page_plays_muted(self):
         url = self.open(URLS, True)[0][1].removeprefix("--app=")
         with urllib.request.urlopen(url, timeout=5) as reply:
             page = reply.read().decode()
-        self.assertIn("https://www.youtube.com/embed/aqz-KE-bpKQ?mute=1&amp;start=90", page)
-        self.assertNotIn("autoplay=1", page)
+        self.assertIn("https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1&amp;mute=1&amp;start=90", page)
         with self.assertRaises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(url.partition("?")[0], timeout=5)
         refused.exception.close()
 
     def test_bad_queries_are_refused(self):
-        good = chrome.page_query(URLS[0], 1, 2)
+        good = chrome.page_query(URLS, 0, chrome.REPEAT)
         self.assertIsNotNone(chrome.render_page(good))
         for bad in ("", good.replace("aqz-KE-bpKQ", "%22%3E%3Cscript"), good.replace("start=90", "start=x"),
-                    good.replace("number=1", "number=3"), good.replace("count=2", "count=0")):
+                    good.replace("number=1", "number=3"), good.replace("count=2", "count=0"),
+                    good.replace("loop=", "loop=%22,"), good.partition("loop=")[0] + "loop=,"):
             with self.subTest(bad):
                 self.assertIsNone(chrome.render_page(bad))
+
+    def test_what_happens_when_a_video_ends(self):
+        urls = [*URLS, "https://youtu.be/jNQXAC9IVRw"]
+        for at_end, index, expected in (
+            (chrome.REPEAT, 1, "&amp;loop=1&amp;playlist=eRsGyueVLvQ\""),
+            (chrome.NEXT, 1, "&amp;loop=1&amp;playlist=eRsGyueVLvQ,jNQXAC9IVRw,aqz-KE-bpKQ\""),
+        ):
+            with self.subTest(at_end):
+                self.assertIn(expected, chrome.render_page(chrome.page_query(urls, index, at_end)))
+        self.assertNotIn("loop=1", chrome.render_page(chrome.page_query(urls, 1)))
+        alone = chrome.render_page(chrome.page_query(URLS[:1], 0, chrome.NEXT))
+        self.assertIn("playlist=aqz-KE-bpKQ\"", alone)
 
     def test_user_errors(self):
         with self.assertRaises(UserError):
