@@ -36,6 +36,9 @@ class ChromePlayerTests(unittest.TestCase):
             urllib.request.urlopen(url.partition("?")[0], timeout=5)
         refused.exception.close()
 
+    def test_autoplay_can_be_turned_off(self):
+        self.assertIn("?autoplay=0&amp;mute=1", chrome.render_page(chrome.page_query(URLS, 0, autoplay=False)))
+
     def test_bad_queries_are_refused(self):
         good = chrome.page_query(URLS, 0, chrome.REPEAT)
         self.assertIsNotNone(chrome.render_page(good))

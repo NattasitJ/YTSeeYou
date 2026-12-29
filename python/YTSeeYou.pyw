@@ -28,8 +28,8 @@ class App:
         scale = root.winfo_fpixels("1i") / 96
         px = lambda n: round(n * scale)
         root.title("YTSeeYou - เปิด YouTube หลายจอ")
-        root.geometry(f"{px(600)}x{px(460)}")
-        root.minsize(px(560), px(420))
+        root.geometry(f"{px(600)}x{px(490)}")
+        root.minsize(px(560), px(450))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         ttk.Style().configure(".", font=("Segoe UI", 10))
 
@@ -56,6 +56,7 @@ class App:
 
         self.use_tor = tk.BooleanVar(value=False)
         self.separate = tk.BooleanVar(value=True)
+        self.autoplay = tk.BooleanVar(value=True)
         self.at_end = tk.StringVar(value=chrome.STOP)
         options = ttk.Frame(main)
         options.grid(row=2, sticky="w")
@@ -63,6 +64,7 @@ class App:
         for r, (title, variable, choices) in enumerate((
             ("เบราว์เซอร์", self.use_tor, (("Chrome", False), ("Tor Browser", True))),
             ("เปิดแบบ", self.separate, (("แยกหน้าต่าง เรียงเต็มจอ", True), ("แท็บในหน้าต่างเดียว", False))),
+            ("เริ่มเล่น", self.autoplay, (("เล่นทันที", True), ("กดเล่นเอง", False))),
             ("เมื่อวิดีโอจบ", self.at_end, (("หยุด", chrome.STOP), ("วนซ้ำวิดีโอเดิม", chrome.REPEAT),
                                          ("เล่นลิงก์ถัดไป", chrome.NEXT))),
         )):
@@ -73,7 +75,7 @@ class App:
                 button.grid(row=r, column=c, sticky="w", padx=(px(12), 0))
                 self.choices.append(button)
 
-        self.chrome_only = options.grid_slaves(row=2)
+        self.chrome_only = options.grid_slaves(row=2) + options.grid_slaves(row=3)
 
         self.tor_row = ttk.Frame(main)
         self.tor_row.grid(row=3, sticky="ew", pady=(px(8), 0))
@@ -140,9 +142,10 @@ class App:
             if len(urls) > MAX_SCREENS:
                 raise core.UserError(f"เปิดได้ครั้งละไม่เกิน {MAX_SCREENS} วิดีโอ")
             if not self.use_tor.get():
-                self.player.open_muted(urls, separate, self.at_end.get())
+                self.player.open_muted(urls, separate, self.at_end.get(), self.autoplay.get())
                 # Chrome pauses muted videos that started by themselves while their tab is not showing.
-                playing = "เล่นทันที" if separate else "เล่นเฉพาะแท็บที่เปิดดูอยู่"
+                playing = ("กดเล่นในแต่ละจอ" if not self.autoplay.get() else
+                           "เล่นทันที" if separate else "เล่นเฉพาะแท็บที่เปิดดูอยู่")
                 self.status.set(f"เปิดแล้ว {len(urls)} วิดีโอใน Chrome (ปิดเสียงไว้) - {playing}\n"
                                 "กดปุ่มลำโพงในวิดีโอเพื่อเปิดเสียง")
                 return
