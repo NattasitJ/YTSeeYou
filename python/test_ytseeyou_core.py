@@ -59,19 +59,30 @@ class LinkTests(unittest.TestCase):
 
     def test_parse_links(self):
         self.assertEqual(core.parse_links(f"\n {WATCH} \r\n\n  \nyoutu.be/x\n"), [WATCH, "https://youtu.be/x"])
-        self.assertEqual(core.parse_links(f"{WATCH}\n{WATCH}"), [WATCH, WATCH])
+        self.assertEqual(core.parse_links(f"{WATCH}\n{WATCH}"), [WATCH])
         for text, in_message in (("", "URL"), (" \n\t\n", "URL"), (f"{WATCH}\n evil.com \n", "evil.com")):
             with self.subTest(text), self.assertRaises(core.UserError) as caught:
                 core.parse_links(text)
             self.assertIn(in_message, str(caught.exception))
 
-    def test_distribute(self):
-        for links, count, expected in (("a", 1, "a"), ("a", 3, "aaa"), ("ab", 2, "ab"), ("abc", 7, "abcabca")):
-            with self.subTest(links=links, count=count):
-                self.assertEqual(core.distribute(list(links), count), list(expected))
-        for links, count in (("ab", 1), ("a", 0)):
-            with self.subTest(links=links, count=count), self.assertRaises(core.UserError):
-                core.distribute(list(links), count)
+    def test_video_id_and_start(self):
+        for url, video, start in (
+            ("https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1&t=1m30s", "aqz-KE-bpKQ", 90),
+            ("https://youtu.be/aqz-KE-bpKQ?t=95", "aqz-KE-bpKQ", 95),
+            ("https://m.youtube.com/shorts/aqz-KE-bpKQ", "aqz-KE-bpKQ", 0),
+            ("https://www.youtube.com/live/aqz-KE-bpKQ/?t=1h2m3s", "aqz-KE-bpKQ", 3723),
+            ("https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=soon", "aqz-KE-bpKQ", 0),
+            ("https://www.youtube.com/watch?v=short", None, 0),
+            ("https://www.youtube.com/playlist?list=PL1", None, 0),
+            ("https://www.youtube.com/@channel", None, 0),
+            ("https://youtu.be/", None, 0),
+        ):
+            with self.subTest(url):
+                self.assertEqual((core.video_id(url), core.start_seconds(url)), (video, start))
+
+    def test_repeated_video_is_kept_once(self):
+        links = core.parse_links("https://youtu.be/aqz-KE-bpKQ\nyoutube.com/watch?v=aqz-KE-bpKQ&t=5\nyoutu.be/eRsGyueVLvQ")
+        self.assertEqual(links, ["https://youtu.be/aqz-KE-bpKQ", "https://youtu.be/eRsGyueVLvQ"])
 
 
 class IsTorBrowserTests(unittest.TestCase):

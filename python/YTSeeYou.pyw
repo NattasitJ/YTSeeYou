@@ -7,6 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import ytseeyou_chrome as chrome
 import ytseeyou_core as core
 
 TITLE = "YTSeeYou"
@@ -19,13 +20,14 @@ class App:
     def __init__(self, root):
         self.root = root
         self.session = core.TorSession()
+        self.player = chrome.ChromePlayer()
         self.events = queue.Queue()
         self.cancel = None  # a threading.Event while videos are being opened
         self.closing = False
 
         scale = root.winfo_fpixels("1i") / 96
         px = lambda n: round(n * scale)
-        root.title("YTSeeYou - เปิด YouTube หลายจอผ่าน Tor")
+        root.title("YTSeeYou - เปิด YouTube หลายจอ")
         root.geometry(f"{px(560)}x{px(430)}")
         root.minsize(px(480), px(390))
         root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -36,7 +38,7 @@ class App:
         main.columnconfigure(0, weight=1)
         main.rowconfigure(1, weight=1)
 
-        ttk.Label(main, text="URL ของวิดีโอ YouTube (ใส่ได้หลายลิงก์ บรรทัดละ 1 ลิงก์)").grid(sticky="w")
+        ttk.Label(main, text="URL ของวิดีโอ YouTube (บรรทัดละ 1 ลิงก์ เปิดลิงก์ละ 1 จอ)").grid(sticky="w")
         box = ttk.Frame(main)
         box.grid(row=1, sticky="nsew", pady=(px(4), px(10)))
         box.columnconfigure(0, weight=1)
@@ -52,43 +54,49 @@ class App:
         for label, event in (("ตัด", "<<Cut>>"), ("คัดลอก", "<<Copy>>"), ("วาง", "<<Paste>>")):
             self.menu.add_command(label=label, command=lambda e=event: self.links.event_generate(e))
 
-        row = ttk.Frame(main)
-        row.grid(row=2, sticky="w")
-        ttk.Label(row, text="จำนวนจอทั้งหมด").pack(side="left")
-        self.count = tk.StringVar(value="4")
-        self.count_box = ttk.Spinbox(row, from_=1, to=MAX_SCREENS, width=5, textvariable=self.count)
-        self.count_box.pack(side="left", padx=px(8))
-        ttk.Label(row, text="ทุกจอปิดเสียงไว้ก่อน", foreground="gray40").pack(side="left")
-
-        row = ttk.Frame(main)
-        row.grid(row=3, sticky="w", pady=(px(8), 0))
-        ttk.Label(row, text="เปิดแบบ").pack(side="left")
+        self.use_tor = tk.BooleanVar(value=False)
         self.separate = tk.BooleanVar(value=True)
-        self.modes = [ttk.Radiobutton(row, text=text, variable=self.separate, value=value)
-                      for text, value in (("แยกหน้าต่าง เรียงเต็มจอ", True), ("แท็บในหน้าต่างเดียว", False))]
-        for button in self.modes:
-            button.pack(side="left", padx=(px(8), 0))
+        options = ttk.Frame(main)
+        options.grid(row=2, sticky="w")
+        self.choices = []
+        for r, (title, variable, choices) in enumerate((
+            ("เบราว์เซอร์", self.use_tor, (("Chrome", False), ("Tor Browser", True))),
+            ("เปิดแบบ", self.separate, (("แยกหน้าต่าง เรียงเต็มจอ", True), ("แท็บในหน้าต่างเดียว", False))),
+        )):
+            ttk.Label(options, text=title).grid(row=r, column=0, sticky="w", pady=px(3))
+            for c, (text, value) in enumerate(choices, 1):
+                button = ttk.Radiobutton(options, text=text, variable=variable, value=value,
+                                         command=self.show_tor_row)
+                button.grid(row=r, column=c, sticky="w", padx=(px(12), 0))
+                self.choices.append(button)
 
-        ttk.Label(main, text="ตำแหน่ง Tor Browser").grid(row=4, sticky="w", pady=(px(12), px(4)))
-        row = ttk.Frame(main)
-        row.grid(row=5, sticky="ew")
-        row.columnconfigure(0, weight=1)
+        self.tor_row = ttk.Frame(main)
+        self.tor_row.grid(row=3, sticky="ew", pady=(px(8), 0))
+        self.tor_row.columnconfigure(1, weight=1)
+        ttk.Label(self.tor_row, text="ตำแหน่ง Tor Browser").grid(row=0, column=0)
         self.tor_path = tk.StringVar(value=load_tor_path())
-        ttk.Entry(row, textvariable=self.tor_path, state="readonly").grid(row=0, column=0, sticky="ew")
-        self.browse = ttk.Button(row, text="เลือก...", command=self.on_browse)
-        self.browse.grid(row=0, column=1, padx=(px(8), 0))
+        ttk.Entry(self.tor_row, textvariable=self.tor_path, state="readonly").grid(
+            row=0, column=1, sticky="ew", padx=px(8))
+        self.browse = ttk.Button(self.tor_row, text="เลือก...", command=self.on_browse)
+        self.browse.grid(row=0, column=2)
+        self.show_tor_row()
 
         row = ttk.Frame(main)
-        row.grid(row=6, sticky="w", pady=(px(14), px(8)))
+        row.grid(row=4, sticky="w", pady=(px(14), px(8)))
         self.open = ttk.Button(row, text="เปิดวิดีโอ", command=self.on_open, padding=(px(16), px(4)))
         self.open.pack(side="left")
         self.stop = ttk.Button(row, text="ยกเลิก", command=self.on_cancel, padding=(px(8), px(4)), state="disabled")
         self.stop.pack(side="left", padx=px(8))
 
-        self.status = tk.StringVar(value="พร้อมใช้งาน" if self.tor_path.get()
-                                   else 'ไม่พบ Tor Browser กรุณากด "เลือก..." เพื่อระบุตำแหน่ง')
-        ttk.Label(main, textvariable=self.status, wraplength=px(520)).grid(row=7, sticky="w")
+        self.status = tk.StringVar(value="พร้อมใช้งาน")
+        ttk.Label(main, textvariable=self.status, wraplength=px(520)).grid(row=5, sticky="w")
         self.links.focus_set()
+
+    def show_tor_row(self):
+        if self.use_tor.get():
+            self.tor_row.grid()
+        else:
+            self.tor_row.grid_remove()
 
     def on_control_key(self, event):
         """Tk ties Ctrl+V and friends to Latin letters, so they do nothing with a Thai keyboard layout."""
@@ -121,11 +129,16 @@ class App:
 
     def on_open(self):
         exe = self.tor_path.get()
+        separate = self.separate.get()
         try:
-            count = self.count.get().strip()
-            if not (count.isdecimal() and 1 <= int(count) <= MAX_SCREENS):
-                raise core.UserError(f"จำนวนจอต้องเป็นตัวเลข 1 ถึง {MAX_SCREENS}")
-            urls = core.distribute(core.parse_links(self.links.get("1.0", "end")), int(count))
+            urls = core.parse_links(self.links.get("1.0", "end"))
+            if len(urls) > MAX_SCREENS:
+                raise core.UserError(f"เปิดได้ครั้งละไม่เกิน {MAX_SCREENS} วิดีโอ")
+            if not self.use_tor.get():
+                self.player.open_muted(urls, separate)
+                self.status.set(f"เปิดแล้ว {len(urls)} วิดีโอใน Chrome (ปิดเสียงไว้) - กดเล่นในแต่ละจอ\n"
+                                "กดปุ่มลำโพงในวิดีโอเพื่อเปิดเสียง")
+                return
             if not core.is_tor_browser(exe):
                 raise core.UserError('ไม่พบ Tor Browser กรุณากด "เลือก..." เพื่อระบุตำแหน่ง')
         except core.UserError as e:
@@ -133,7 +146,7 @@ class App:
             return
         self.cancel = threading.Event()
         self.set_busy(True)
-        threading.Thread(target=self.work, args=(exe, urls, self.cancel, self.separate.get()),
+        threading.Thread(target=self.work, args=(exe, urls, self.cancel, separate),
                          daemon=True).start()
         self.poll()
 
@@ -143,7 +156,7 @@ class App:
         try:
             self.session.open_muted(exe, urls, lambda text: self.events.put(("status", text)), cancel,
                                     separate_windows)
-            result = f"เปิดแล้ว {len(urls)} จอ (ปิดเสียงทุกจอ) - คลิกไอคอนลำโพงบนแท็บเพื่อเปิดเสียง"
+            result = f"เปิดแล้ว {len(urls)} วิดีโอ (ปิดเสียงไว้) - คลิกไอคอนลำโพงบนแท็บเพื่อเปิดเสียง"
         except core.Cancelled:
             result = "ยกเลิกแล้ว"
         except core.UserError as e:
@@ -192,7 +205,7 @@ class App:
         self.root.destroy()
 
     def set_busy(self, busy):
-        for widget in (self.links, self.count_box, *self.modes, self.browse, self.open):
+        for widget in (self.links, *self.choices, self.browse, self.open):
             widget.configure(state="disabled" if busy else "normal")
         self.stop.configure(state="normal" if busy else "disabled")
 

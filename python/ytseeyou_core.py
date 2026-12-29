@@ -9,7 +9,7 @@ import subprocess
 import time
 from ctypes import wintypes
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 PORT = 2828  # Marionette's fixed default port
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
@@ -54,26 +54,42 @@ def normalize_url(text):
     return parts._replace(scheme="https", netloc=host).geturl()
 
 
+def video_id(url):
+    """Return the id of the video a normalized link points to, or None for channels, playlists and so on."""
+    parts = urlsplit(url)
+    if parts.hostname == "youtu.be":
+        found = parts.path[1:].rstrip("/")
+    elif match := re.fullmatch(r"/(?:shorts|live|embed|v)/([^/]+)/?", parts.path):
+        found = match[1]
+    elif parts.path.rstrip("/") == "/watch":
+        found = parse_qs(parts.query).get("v", [""])[0]
+    else:
+        return None
+    return found if re.fullmatch(r"[A-Za-z0-9_-]{11}", found) else None
+
+
+def start_seconds(url):
+    """Return the start time in a link such as ...&t=90, t=90s or t=1h2m3s, or 0."""
+    query = parse_qs(urlsplit(url).query)
+    text = (query.get("t") or query.get("start") or [""])[0]
+    match = re.fullmatch(r"(?:([0-9]{1,2})h)?(?:([0-9]{1,3})m)?(?:([0-9]{1,5})s?)?", text)
+    hours, minutes, seconds = (int(n or 0) for n in match.groups()) if match else (0, 0, 0)
+    return hours * 3600 + minutes * 60 + seconds
+
+
 def parse_links(text):
-    """Read one link per line, ignoring blank lines."""
-    links = []
+    """Read one link per line, ignoring blank lines. A video listed more than once is kept once."""
+    links = {}
     for line in text.splitlines():
         if not line.strip():
             continue
         url = normalize_url(line)
         if url is None:
             raise UserError("ลิงก์นี้ไม่ใช่ลิงก์ YouTube ที่ถูกต้อง:\n" + line.strip())
-        links.append(url)
+        links.setdefault(video_id(url) or url, url)
     if not links:
         raise UserError("กรุณาใส่ URL ของวิดีโอ YouTube")
-    return links
-
-
-def distribute(links, count):
-    """Return exactly count links, cycling through them in order."""
-    if count < len(links):
-        raise UserError(f"ใส่ไว้ {len(links)} ลิงก์ จึงต้องเปิดอย่างน้อย {len(links)} จอ")
-    return [links[i % len(links)] for i in range(count)]
+    return list(links.values())
 
 
 # ------------------------------------------------------- the installed Tor Browser
